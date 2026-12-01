@@ -20,6 +20,7 @@ import (
 	libsentry "github.com/bborbe/sentry"
 	"github.com/bborbe/service"
 	libtime "github.com/bborbe/time"
+	"github.com/getsentry/sentry-go"
 	"github.com/golang/glog"
 
 	"github.com/bborbe/github-update-go-watcher/pkg"
@@ -46,6 +47,7 @@ type application struct {
 	Owner         string `required:"true"  arg:"owner"          env:"OWNER"          usage:"GitHub owner / org to scan (e.g. bborbe)"`
 	RepoAllowlist string `required:"false" arg:"repo-allowlist" env:"REPO_ALLOWLIST" usage:"Comma-separated host-qualified repo allowlist (host/owner/repo); empty = allow-all within OWNER"`
 	PollInterval  string `required:"false" arg:"poll-interval"  env:"POLL_INTERVAL"  usage:"Poll interval (Go duration)"                                                                                    default:"10m"`
+	RunOnce       bool   `required:"true"  arg:"run-once"       env:"RUN_ONCE"       usage:"run one poll cycle, then exit"                                                                                  default:"false"`
 	CursorPath    string `required:"false" arg:"cursor-path"    env:"CURSOR_PATH"    usage:"Persisted-memory path (mount a PVC)"                                                                            default:"/data/cursor.json"`
 	KafkaBrokers  string `required:"true"  arg:"kafka-brokers"  env:"KAFKA_BROKERS"  usage:"Comma separated list of Kafka brokers"`
 
@@ -138,6 +140,9 @@ func (a *application) Run(ctx context.Context, sentryClient libsentry.Client) er
 		"github-update-go-watcher starting stage=%s owner=%s interval=%s cursor=%s listen=%s",
 		a.Stage, a.Owner, a.PollInterval, a.CursorPath, a.Listen,
 	)
+	if a.RunOnce {
+		return a.runOnce(ctx, sentryClient, w, gate, currentDateTime)
+	}
 
 	return service.Run(
 		ctx,
@@ -167,17 +172,7 @@ func (a *application) pollLoop(
 	currentDateTime libtime.CurrentDateTimeGetter,
 ) run.Func {
 	poll := func(ctx context.Context) {
-		if !gate.TryAcquire() {
-			glog.Warningf("poll cycle skipped: a cycle is already running")
-			return
-		}
-		defer gate.Release()
-		glog.V(2).Infof("poll cycle start stage=%s", a.Stage)
-		// The real UTC calendar month is passed on every cycle: the month gate
-		// makes the first cycle of a month emit and every later cycle in that
-		// month a no-op, so no separate monthly trigger is needed.
-		month := currentDateTime.Now().Format("2006-01")
-		if err := w.Poll(ctx, false, month); err != nil {
+		if err := a.pollOnce(w, gate, currentDateTime)(ctx); err != nil {
 			glog.Errorf("poll: %v", err)
 		}
 	}
@@ -194,6 +189,59 @@ func (a *application) pollLoop(
 			}
 		}
 	}
+}
+
+// pollOnce runs exactly one poll cycle. It is shared by the interval loop and
+// the RUN_ONCE path; unlike the loop's inner poll it returns the cycle's error
+// so a Job can fail with it.
+func (a *application) pollOnce(
+	w pkg.Watcher,
+	gate pkg.CycleGate,
+	currentDateTime libtime.CurrentDateTimeGetter,
+) run.Func {
+	return func(ctx context.Context) error {
+		if !gate.TryAcquire() {
+			glog.Warningf("poll cycle skipped: a cycle is already running")
+			return nil
+		}
+		defer gate.Release()
+		glog.V(2).Infof("poll cycle start stage=%s", a.Stage)
+		// The real UTC calendar month is passed on every cycle: the month gate
+		// makes the first cycle of a month emit and every later cycle in that
+		// month a no-op, so no separate monthly trigger is needed.
+		month := currentDateTime.Now().Format("2006-01")
+		if err := w.Poll(ctx, false, month); err != nil {
+			return errors.Wrapf(ctx, err, "poll failed")
+		}
+		return nil
+	}
+}
+
+// runOnce runs exactly one poll cycle and returns. service.Run is
+// CancelOnFirstFinishWait, so returning tears the HTTP server and consumers
+// down and the process exits 0 — the shape a Kubernetes Job needs. A failure is
+// reported to Sentry and then returned, so the Job fails with its reason
+// recorded rather than only an exit code.
+func (a *application) runOnce(
+	ctx context.Context,
+	sentryClient libsentry.Client,
+	w pkg.Watcher,
+	gate pkg.CycleGate,
+	currentDateTime libtime.CurrentDateTimeGetter,
+) error {
+	glog.V(2).Infof("run-once enabled => single poll cycle")
+	if err := a.pollOnce(w, gate, currentDateTime)(ctx); err != nil {
+		sentryClient.CaptureException(
+			err,
+			&sentry.EventHint{
+				Context:           ctx,
+				OriginalException: err,
+			},
+			sentry.NewScope(),
+		)
+		return err
+	}
+	return nil
 }
 
 func (a *application) createHTTPServer(sentryClient libsentry.Client) run.Func {
