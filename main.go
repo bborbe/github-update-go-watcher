@@ -140,27 +140,8 @@ func (a *application) Run(ctx context.Context, sentryClient libsentry.Client) er
 		"github-update-go-watcher starting stage=%s owner=%s interval=%s cursor=%s listen=%s",
 		a.Stage, a.Owner, a.PollInterval, a.CursorPath, a.Listen,
 	)
-
 	if a.RunOnce {
-		// One poll cycle only. service.Run is CancelOnFirstFinishWait, so
-		// returning here tears the HTTP server and consumers down and the
-		// process exits 0 — the shape a Kubernetes Job needs. A failure is
-		// reported to Sentry and then returned, so the Job fails with its
-		// reason recorded rather than only an exit code; this deliberately
-		// does not go through pollLoop, which would loop instead of returning.
-		glog.V(2).Infof("run-once enabled => single poll cycle")
-		if err := a.pollOnce(w, gate, currentDateTime)(ctx); err != nil {
-			sentryClient.CaptureException(
-				err,
-				&sentry.EventHint{
-					Context:           ctx,
-					OriginalException: err,
-				},
-				sentry.NewScope(),
-			)
-			return err
-		}
-		return nil
+		return a.runOnce(ctx, sentryClient, w, gate, currentDateTime)
 	}
 
 	return service.Run(
@@ -234,6 +215,33 @@ func (a *application) pollOnce(
 		}
 		return nil
 	}
+}
+
+// runOnce runs exactly one poll cycle and returns. service.Run is
+// CancelOnFirstFinishWait, so returning tears the HTTP server and consumers
+// down and the process exits 0 — the shape a Kubernetes Job needs. A failure is
+// reported to Sentry and then returned, so the Job fails with its reason
+// recorded rather than only an exit code.
+func (a *application) runOnce(
+	ctx context.Context,
+	sentryClient libsentry.Client,
+	w pkg.Watcher,
+	gate pkg.CycleGate,
+	currentDateTime libtime.CurrentDateTimeGetter,
+) error {
+	glog.V(2).Infof("run-once enabled => single poll cycle")
+	if err := a.pollOnce(w, gate, currentDateTime)(ctx); err != nil {
+		sentryClient.CaptureException(
+			err,
+			&sentry.EventHint{
+				Context:           ctx,
+				OriginalException: err,
+			},
+			sentry.NewScope(),
+		)
+		return err
+	}
+	return nil
 }
 
 func (a *application) createHTTPServer(sentryClient libsentry.Client) run.Func {
