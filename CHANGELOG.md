@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- chore: update github.com/IBM/sarama to v1.62.0, github.com/bborbe/agent to v0.150.0, github.com/bborbe/collection to v1.21.10, github.com/bborbe/cqrs to v0.6.19, github.com/bborbe/errors to v1.7.1, github.com/bborbe/http to v1.28.3, github.com/bborbe/kafka to v1.30.5, github.com/bborbe/kv to v1.21.32, github.com/bborbe/log to v1.7.11, github.com/bborbe/maintainer to v0.52.2, github.com/bborbe/metrics to v0.6.16, github.com/bborbe/run to v1.13.0, github.com/bborbe/sentry to v1.11.1, github.com/bborbe/service to v1.12.2, github.com/bborbe/time to v1.27.31, github.com/bborbe/validation to v1.5.13, github.com/bborbe/vault-cli to v0.203.1, github.com/onsi/ginkgo/v2 to v2.35.0
+
 ## v0.15.0
 
 - feat: add `RUN_ONCE` — the service runs exactly one poll cycle and returns, so `service.Run`'s `CancelOnFirstFinishWait` tears the process down and it exits 0; lets the component run as a Kubernetes Job instead of holding a pod around the clock. A failure is reported to Sentry and returned, so the Job fails with its reason recorded rather than only an exit code
