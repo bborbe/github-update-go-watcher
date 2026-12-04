@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.16.0
 
 - chore: remove the stale-ignore pass from the watcher — the nightly `github-fleet-scan` Job now performs the same OSV stale-ignore classification, so running it on every 10-minute poll cycle duplicated the work. Deletes the pass, the OSV client, the ignore-surface reader, the `PublishStaleIgnore` publisher, the stale-ignore task builder and task-ID helper, the `ignore_scan_total` metric, the cursor's OSV-verdict cache and per-repo ignore fields, and the live exercise program with its committed transcripts
 
