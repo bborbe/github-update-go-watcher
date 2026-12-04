@@ -119,7 +119,6 @@ func (a *application) Run(ctx context.Context, sentryClient libsentry.Client) er
 	w := factory.CreateWatcher(
 		httpClient,
 		factory.CreateGoDevHTTPClient(),
-		factory.CreateOSVHTTPClient(),
 		sender,
 		completeSender,
 		metrics,
