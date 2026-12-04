@@ -78,7 +78,6 @@ var _ = Describe("monthly emission", func() {
 			taskFilter,
 			libtime.NewCurrentDateTime(),
 			terminalClaims,
-			&mocks.OSVClient{},
 			allowlist,
 		)
 	})

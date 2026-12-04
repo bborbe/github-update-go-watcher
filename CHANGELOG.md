@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- chore: remove the stale-ignore pass from the watcher — the nightly `github-fleet-scan` Job now performs the same OSV stale-ignore classification, so running it on every 10-minute poll cycle duplicated the work. Deletes the pass, the OSV client, the ignore-surface reader, the `PublishStaleIgnore` publisher, the stale-ignore task builder and task-ID helper, the `ignore_scan_total` metric, the cursor's OSV-verdict cache and per-repo ignore fields, and the live exercise program with its committed transcripts
+
 ## v0.15.0
 
 - feat: add `RUN_ONCE` — the service runs exactly one poll cycle and returns, so `service.Run`'s `CancelOnFirstFinishWait` tears the process down and it exits 0; lets the component run as a Kubernetes Job instead of holding a pod around the clock. A failure is reported to Sentry and returned, so the Job fails with its reason recorded rather than only an exit code

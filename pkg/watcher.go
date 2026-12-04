@@ -60,7 +60,6 @@ func NewWatcher(
 	taskCreationFilter filter.TaskCreationFilter,
 	currentDateTimeGetter libtime.CurrentDateTimeGetter,
 	terminalClaims TerminalClaims,
-	osvClient OSVClient,
 	allowlist []string,
 ) Watcher {
 	return &watcher{
@@ -75,14 +74,6 @@ func NewWatcher(
 		currentDateTimeGetter: currentDateTimeGetter,
 		terminalClaims:        terminalClaims,
 		allowlist:             allowlist,
-		staleIgnorePass: NewStaleIgnorePass(
-			ghClient,
-			osvClient,
-			publisher,
-			metrics,
-			allowlist,
-			currentDateTimeGetter,
-		),
 	}
 }
 
@@ -97,7 +88,6 @@ type watcher struct {
 	taskCreationFilter    filter.TaskCreationFilter
 	currentDateTimeGetter libtime.CurrentDateTimeGetter
 	terminalClaims        TerminalClaims
-	staleIgnorePass       StaleIgnorePass
 	// allowlist is retained so the monthly pass can build its own chain per
 	// cycle (the monthly gate needs a fresh CursorReader).
 	allowlist []string
@@ -169,17 +159,6 @@ func (w *watcher) Poll(ctx context.Context, force bool, month string) error {
 		return nil
 	}
 
-	if reason := w.staleIgnores(ctx, cursorState, repos, latestGo); reason != "" {
-		w.metrics.IncPollCycle(reason)
-		glog.Warningf(
-			"poll cycle: stale-ignore pass aborted reason=%s owner=%s",
-			reason,
-			w.owner,
-		)
-		w.saveCursorAndConsume(ctx, cursorState)
-		return nil
-	}
-
 	w.saveCursorAndConsume(ctx, cursorState)
 
 	w.metrics.IncPollCycle("success")
@@ -194,19 +173,6 @@ func (w *watcher) saveCursorAndConsume(ctx context.Context, cursorState *Cursor)
 		return
 	}
 	w.consumePending(ctx)
-}
-
-// staleIgnores runs the stale-ignore pass and returns an abort reason
-// ("rate_limited" | "github_error" | ""). It is a thin delegate: the pass is a
-// separate type so the live exercise program can drive it without running the
-// Go-bump cycle.
-func (w *watcher) staleIgnores(
-	ctx context.Context,
-	cursorState *Cursor,
-	repos []Repo,
-	latestGo Version,
-) string {
-	return w.staleIgnorePass.Scan(ctx, cursorState, repos, latestGo)
 }
 
 func (w *watcher) processRepos(
