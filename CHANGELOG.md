@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- chore: update Go to 1.27.5 and github.com/IBM/sarama to v1.62.0, github.com/bborbe/agent to v0.151.0, github.com/bborbe/collection to v1.21.10, github.com/bborbe/cqrs to v0.6.19, github.com/bborbe/errors to v1.7.2, github.com/bborbe/http to v1.29.0, github.com/bborbe/kafka to v1.30.5, github.com/bborbe/kv to v1.21.32, github.com/bborbe/log to v1.7.11, github.com/bborbe/maintainer to v0.53.0, github.com/bborbe/metrics to v0.6.16, github.com/bborbe/run to v1.13.1, github.com/bborbe/sentry to v1.11.2, github.com/bborbe/service to v1.12.3, github.com/bborbe/time to v1.27.31, github.com/bborbe/validation to v1.5.13, github.com/bborbe/vault-cli to v0.208.0, github.com/onsi/ginkgo/v2 to v2.36.0, github.com/onsi/gomega to v1.45.0
+
 ## v0.16.0
 
 - chore: remove the stale-ignore pass from the watcher — the nightly `github-fleet-scan` Job now performs the same OSV stale-ignore classification, so running it on every 10-minute poll cycle duplicated the work. Deletes the pass, the OSV client, the ignore-surface reader, the `PublishStaleIgnore` publisher, the stale-ignore task builder and task-ID helper, the `ignore_scan_total` metric, the cursor's OSV-verdict cache and per-repo ignore fields, and the live exercise program with its committed transcripts
