@@ -131,8 +131,9 @@ func CreateWatcher(
 	currentDateTimeGetter libtime.CurrentDateTimeGetter,
 	terminalClaims pkg.TerminalClaims,
 	apiBaseURL string,
+	githubAPIMetrics pkg.GitHubAPIMetrics,
 ) pkg.Watcher {
-	ghClient := pkg.NewGitHubClient(githubHTTPClient, apiBaseURL)
+	ghClient := pkg.NewGitHubClient(githubHTTPClient, apiBaseURL, githubAPIMetrics)
 	goDevClient := pkg.NewGoDevClient(goDevHTTPClient, pkg.DefaultGoDevURL)
 	publisher := pkg.NewTaskPublisher(sender, metrics, pkg.TaskConfig{
 		Stage:       stage,

@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: add github_api_calls_total and github_api_rate_limited_total per-caller counters with request-derived bucket and Pushgateway push on the run-once path
+
 ## v0.16.2
 
 - chore: update go module dependencies

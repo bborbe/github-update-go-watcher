@@ -64,7 +64,7 @@ var _ = Describe("github client transport chain", func() {
 		}))
 		DeferCleanup(srv.Close)
 
-		client := pkg.NewGitHubClient(srv.Client(), srv.URL+"/")
+		client := pkg.NewGitHubClient(srv.Client(), srv.URL+"/", nil)
 		_, err := client.HasOpenUpdatePR(context.Background(), pkg.Repo{Owner: "o", Name: "r"})
 		Expect(err).NotTo(HaveOccurred())
 
@@ -78,6 +78,7 @@ var _ = Describe("github client transport chain", func() {
 		client := pkg.NewGitHubClient(
 			&http.Client{Transport: recorder},
 			"http://stub.invalid/",
+			nil,
 		)
 		_, err := client.HasOpenUpdatePR(context.Background(), pkg.Repo{Owner: "o", Name: "r"})
 		Expect(err).NotTo(HaveOccurred())
@@ -92,6 +93,7 @@ var _ = Describe("github client transport chain", func() {
 		client := pkg.NewGitHubClient(
 			&http.Client{Transport: recorder},
 			"://bad",
+			nil,
 		)
 		_, err := client.HasOpenUpdatePR(context.Background(), pkg.Repo{Owner: "o", Name: "r"})
 		Expect(err).NotTo(HaveOccurred())
