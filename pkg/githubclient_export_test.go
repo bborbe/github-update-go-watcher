@@ -15,8 +15,9 @@ func NewGitHubClientWithLogForTest(
 	httpClient *http.Client,
 	apiBaseURL string,
 	log func(string),
+	apiMetrics GitHubAPIMetrics,
 ) GitHubClient {
-	return newGitHubClient(httpClient, apiBaseURL, log)
+	return newGitHubClient(httpClient, apiBaseURL, log, apiMetrics)
 }
 
 // SetBaseURL points c at a test server. Test-only.

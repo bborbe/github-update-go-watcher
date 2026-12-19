@@ -131,13 +131,19 @@ type GitHubClient interface {
 // one structured log line (see non2xx_log.go), which is what makes primary
 // quota exhaustion distinguishable from secondary rate limiting in pod logs.
 // It also retries rate-limited responses with the delay the server asks for
-// and bounds how many requests are in flight at once.
+// and bounds how many requests are in flight at once. Every round trip is
+// counted into the per-caller github_api_* counters when apiMetrics is
+// non-nil, with the bucket derived from the request path.
 //
 // apiBaseURL, when non-empty, points the go-github client at a different API
 // root (a test server or a GitHub Enterprise host). An unparsable value logs a
 // warning and keeps the default.
-func NewGitHubClient(httpClient *http.Client, apiBaseURL string) GitHubClient {
-	return newGitHubClient(httpClient, apiBaseURL, logNon2xxV2)
+func NewGitHubClient(
+	httpClient *http.Client,
+	apiBaseURL string,
+	apiMetrics GitHubAPIMetrics,
+) GitHubClient {
+	return newGitHubClient(httpClient, apiBaseURL, logNon2xxV2, apiMetrics)
 }
 
 // newGitHubClient builds the production client with an injectable non-2xx log
@@ -146,6 +152,7 @@ func newGitHubClient(
 	httpClient *http.Client,
 	apiBaseURL string,
 	log func(string),
+	apiMetrics GitHubAPIMetrics,
 ) GitHubClient {
 	inner := httpClient.Transport
 	if inner == nil {
@@ -156,13 +163,70 @@ func newGitHubClient(
 		inner: limit,
 		log:   log,
 	}
+	counted := &githubAPIMetricsTransport{
+		inner:   capture,
+		metrics: apiMetrics,
+	}
 	httpClient.Transport = libhttp.NewRoundTripperRetryWithBackoff(
-		capture,
+		counted,
 		libhttp.RetryBackoffOptions{RetryHosts: retryHostsFor(apiBaseURL)},
 	)
 	client := gogithub.NewClient(httpClient)
 	applyAPIBaseURL(client, apiBaseURL)
 	return &githubClient{client: client}
+}
+
+// githubAPIMetricsTransport counts every round trip into the per-caller
+// github_api_calls_total / github_api_rate_limited_total counters, with the
+// bucket derived from the request path. A nil metrics disables recording.
+type githubAPIMetricsTransport struct {
+	inner   http.RoundTripper
+	metrics GitHubAPIMetrics
+}
+
+// RoundTrip delegates to the inner transport and records the call before
+// returning, so a transport error is counted too.
+func (t *githubAPIMetricsTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.inner.RoundTrip(req)
+	t.record(req, resp, err)
+	return resp, err
+}
+
+func (t *githubAPIMetricsTransport) record(
+	req *http.Request,
+	resp *http.Response,
+	err error,
+) {
+	if t.metrics == nil {
+		return
+	}
+	bucket := GitHubAPIBucket(req)
+	if err != nil || resp == nil {
+		t.metrics.IncGitHubAPICall(bucket, githubAPIOutcomeError)
+		return
+	}
+	outcome := githubAPIOutcomeSuccess
+	if resp.StatusCode >= http.StatusBadRequest {
+		outcome = githubAPIOutcomeError
+	}
+	t.metrics.IncGitHubAPICall(bucket, outcome)
+	if isGitHubRateLimitedResponse(resp) {
+		t.metrics.IncGitHubAPIRateLimited(bucket, githubAPIClassUnclassified)
+	}
+}
+
+// isGitHubRateLimitedResponse reports whether the response is a GitHub rate
+// limit rejection: 429, or 403 carrying the quota-exhausted or retry-after
+// signal. It reads headers only.
+func isGitHubRateLimitedResponse(resp *http.Response) bool {
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return true
+	}
+	if resp.StatusCode != http.StatusForbidden {
+		return false
+	}
+	return resp.Header.Get("X-RateLimit-Remaining") == "0" ||
+		resp.Header.Get("Retry-After") != ""
 }
 
 // retryHostsFor returns the host whose rate-limit responses are retried. A nil

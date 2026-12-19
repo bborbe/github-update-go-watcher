@@ -8,6 +8,7 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/bborbe/cqrs/base"
@@ -22,6 +23,8 @@ import (
 	libtime "github.com/bborbe/time"
 	"github.com/getsentry/sentry-go"
 	"github.com/golang/glog"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/push"
 
 	"github.com/bborbe/github-update-go-watcher/pkg"
 	"github.com/bborbe/github-update-go-watcher/pkg/auth"
@@ -50,6 +53,9 @@ type application struct {
 	RunOnce       bool   `required:"true"  arg:"run-once"       env:"RUN_ONCE"       usage:"run one poll cycle, then exit"                                                                                  default:"false"`
 	CursorPath    string `required:"false" arg:"cursor-path"    env:"CURSOR_PATH"    usage:"Persisted-memory path (mount a PVC)"                                                                            default:"/data/cursor.json"`
 	KafkaBrokers  string `required:"true"  arg:"kafka-brokers"  env:"KAFKA_BROKERS"  usage:"Comma separated list of Kafka brokers"`
+
+	Cluster        string `required:"false" arg:"cluster"         env:"CLUSTER"         usage:"Cluster name stamped on the github_api_* counters' cluster label"           default:"nuke"`
+	PushgatewayURL string `required:"false" arg:"pushgateway-url" env:"PUSHGATEWAY_URL" usage:"Prometheus PushGateway URL the run-once Job pushes its registry to at exit" default:"http://pushgateway:9090"`
 
 	TopicPrefix base.TopicPrefix `required:"false" arg:"topic-prefix" env:"TOPIC_PREFIX" usage:"Kafka topic prefix for CQRS topic construction"`
 
@@ -131,6 +137,7 @@ func (a *application) Run(ctx context.Context, sentryClient libsentry.Client) er
 		currentDateTime,
 		terminalClaims,
 		a.APIBaseURL,
+		pkg.NewGitHubAPIMetrics(nil, strconv.FormatInt(a.AppID, 10), a.Cluster),
 	)
 	gate := pkg.NewCycleGate()
 	a.TriggerHandler = factory.CreateTriggerHandler(ctx, w, gate, currentDateTime)
@@ -238,9 +245,25 @@ func (a *application) runOnce(
 			},
 			sentry.NewScope(),
 		)
+		a.pushMetrics(ctx)
 		return err
 	}
+	a.pushMetrics(ctx)
 	return nil
+}
+
+// pushMetrics pushes the default registry to the Pushgateway at the end of a
+// run-once run. The run-once path never starts the HTTP server, so /metrics
+// is never served there; the push is the only export path. A failed push is
+// logged and does not change the run's exit status.
+func (a *application) pushMetrics(ctx context.Context) {
+	pusher := push.New(a.PushgatewayURL, serviceName).
+		Gatherer(prometheus.DefaultGatherer)
+	if err := pusher.PushContext(ctx); err != nil {
+		glog.Warningf("prometheus push failed: %v", err)
+		return
+	}
+	glog.V(2).Infof("prometheus push completed")
 }
 
 func (a *application) createHTTPServer(sentryClient libsentry.Client) run.Func {

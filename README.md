@@ -58,13 +58,15 @@ Implemented. Not yet deployed — deployment (the Helm chart in `bborbe/nuke`) i
 | `INSTALLATION_ID` | yes* | — | GitHub App Installation ID |
 | `PEM_KEY` | yes* | — | GitHub App PEM key (populated from a k8s Secret; never logged) |
 | `GITHUB_API_BASE_URL` | no | `https://api.github.com` | GitHub API base URL (a test server or a GitHub Enterprise host) |
+| `CLUSTER` | no | `nuke` | Cluster name stamped on the `cluster` label of the `github_api_*` counters |
+| `PUSHGATEWAY_URL` | no | `http://pushgateway:9090` | Prometheus PushGateway the run-once Job pushes its registry to at exit |
 | `SENTRY_DSN` | no | — | Sentry DSN for error reporting |
 
 \* `APP_ID`, `INSTALLATION_ID`, and `PEM_KEY` are each individually marked `required:"false"` on the binary's argument struct (so the process can start and print `--help` without them), but `ResolveGitHubClient` refuses to run without all three set — the binary fails at startup with "GitHub App credentials not configured" if any is missing. Set all three or none.
 
 ## Metrics
 
-All metrics are prefixed with `github_update_go_watcher_`.
+All metrics are prefixed with `github_update_go_watcher_` except the two shared cross-service `github_api_*` counters, which are distinguished by their `service` label.
 
 | Metric | Labels | Meaning |
 |---|---|---|
@@ -72,6 +74,10 @@ All metrics are prefixed with `github_update_go_watcher_`.
 | `published_total` | `status` | Tasks published to Kafka. Labels: `create`, `error` |
 | `repos_scanned_total` | — | Total repos scanned across all cycles |
 | `filter_skipped_total` | `reason` | Repos skipped by the filter chain. Labels: see Skip reasons |
+| `github_api_calls_total` | `service`, `credential`, `bucket`, `outcome`, `cluster` | GitHub API calls made by this watcher. One increment per HTTP round trip including transport errors; `bucket` (`core`\|`search`\|`graphql`) is derived from the request path; `outcome` is `success` (status < 400) or `error`; `credential` is the GitHub App id, never a token |
+| `github_api_rate_limited_total` | `service`, `credential`, `bucket`, `class`, `cluster` | GitHub API rate-limit rejections: 429, or 403 with `X-RateLimit-Remaining: 0` or a `Retry-After` header. `class` is currently always `unclassified` |
+
+The watcher runs as a run-once Job (`RUN_ONCE=true`), so each run starts its counters from zero and pushes the registry to the Pushgateway at exit; `increase(...[1h])` reads the Pushgateway's last push. In long-lived mode `/metrics` serves the same registry instead.
 
 ## Skip reasons
 

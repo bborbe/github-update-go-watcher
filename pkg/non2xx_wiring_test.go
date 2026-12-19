@@ -37,6 +37,7 @@ var _ = Describe("github client transport wiring", func() {
 				defer mu.Unlock()
 				lines = append(lines, line)
 			},
+			nil,
 		)
 		_, err := client.HasOpenUpdatePR(context.Background(), pkg.Repo{Owner: "o", Name: "r"})
 		Expect(err).To(HaveOccurred())
@@ -52,7 +53,7 @@ var _ = Describe("github client transport wiring", func() {
 			_, _ = w.Write([]byte(`[]`))
 		}))
 		DeferCleanup(srv.Close)
-		client := pkg.NewGitHubClient(srv.Client(), srv.URL+"/")
+		client := pkg.NewGitHubClient(srv.Client(), srv.URL+"/", nil)
 		_, err := client.HasOpenUpdatePR(context.Background(), pkg.Repo{Owner: "o", Name: "r"})
 		Expect(err).NotTo(HaveOccurred())
 	})
