@@ -5,9 +5,12 @@
 package pkg
 
 import (
+	"bytes"
+	"io"
 	"net/http"
 	"strings"
 
+	libhttp "github.com/bborbe/http"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -19,6 +22,8 @@ const (
 	githubAPIOutcomeSuccess = "success"
 	githubAPIOutcomeError   = "error"
 
+	githubAPIClassPrimary      = "primary"
+	githubAPIClassSecondary    = "secondary"
 	githubAPIClassUnclassified = "unclassified"
 
 	githubAPIServiceName = "github-update-go-watcher"
@@ -27,8 +32,41 @@ const (
 var (
 	githubAPIBuckets  = []string{githubAPIBucketCore, githubAPIBucketSearch, githubAPIBucketGraphQL}
 	githubAPIOutcomes = []string{githubAPIOutcomeSuccess, githubAPIOutcomeError}
-	githubAPIClasses  = []string{githubAPIClassUnclassified}
+	githubAPIClasses  = []string{
+		githubAPIClassPrimary,
+		githubAPIClassSecondary,
+		githubAPIClassUnclassified,
+	}
 )
+
+// rateLimitClass classifies resp with the shared GitHub rate-limit rule
+// (bborbe/http ClassifyRateLimitResponse). The response body is read into a
+// copy and restored so the caller still reads the full body.
+func rateLimitClass(resp *http.Response) string {
+	switch libhttp.ClassifyRateLimitResponse(resp, readAndRestoreBody(resp)) {
+	case libhttp.RateLimitClassPrimary:
+		return githubAPIClassPrimary
+	case libhttp.RateLimitClassSecondary:
+		return githubAPIClassSecondary
+	default:
+		return githubAPIClassUnclassified
+	}
+}
+
+// readAndRestoreBody reads resp.Body to EOF and replaces it with a fresh
+// reader over the same bytes, so the caller still reads the full body.
+func readAndRestoreBody(resp *http.Response) []byte {
+	if resp == nil || resp.Body == nil {
+		return nil
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	if err != nil {
+		return nil
+	}
+	return body
+}
 
 // GitHubAPIBucket returns the GitHub rate-limit bucket a request spends,
 // derived from the request path only.
@@ -98,7 +136,7 @@ func NewGitHubAPIMetrics(
 		rateLimited: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
 				Name: "github_api_rate_limited_total",
-				Help: "Total number of GitHub API rate-limited responses by bucket and class; triggered by 429 or 403 with X-RateLimit-Remaining: 0 or a Retry-After header, class is always unclassified until a classification rule exists",
+				Help: "Total number of GitHub API rate-limited responses by bucket and class; triggered by 429 or 403 with X-RateLimit-Remaining: 0 or a Retry-After header, class is primary, secondary or unclassified from the shared bborbe/http classifier",
 			},
 			[]string{"service", "credential", "bucket", "class", "cluster"},
 		),

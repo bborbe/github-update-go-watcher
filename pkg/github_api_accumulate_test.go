@@ -72,7 +72,7 @@ var _ = Describe("GitHub API counter accumulation", func() {
 		Expect(callsValue(reg, "test-accum", "core", "success")).To(Equal(1385.0))
 		Expect(callsValue(reg, "test-accum", "core", "error")).To(Equal(297.0))
 		Expect(callsValue(reg, "test-accum", "search", "success")).To(Equal(0.0))
-		Expect(rateLimitedValue(reg, "test-accum", "core")).To(Equal(5.0))
+		Expect(rateLimitedValue(reg, "test-accum", "core", "unclassified")).To(Equal(5.0))
 	})
 
 	It("returns an error when the pushgateway answers non-200", func() {
