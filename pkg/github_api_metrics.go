@@ -53,19 +53,24 @@ func rateLimitClass(resp *http.Response) string {
 	}
 }
 
-// readAndRestoreBody reads resp.Body to EOF and replaces it with a fresh
-// reader over the same bytes, so the caller still reads the full body.
+// readAndRestoreBody reads at most non2xxPeekBytes of resp.Body and replaces
+// resp.Body with a reader that replays those bytes followed by the unread
+// remainder, so the caller still reads the full body. A read error is not
+// swallowed: it re-surfaces on the caller's own read, after the prefix.
 func readAndRestoreBody(resp *http.Response) []byte {
 	if resp == nil || resp.Body == nil {
 		return nil
 	}
-	body, err := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	resp.Body = io.NopCloser(bytes.NewReader(body))
-	if err != nil {
-		return nil
+	prefix, readErr := io.ReadAll(io.LimitReader(resp.Body, non2xxPeekBytes))
+	rest := io.Reader(resp.Body)
+	if readErr != nil {
+		rest = errReader{err: readErr}
 	}
-	return body
+	resp.Body = peekedBody{
+		Reader: io.MultiReader(bytes.NewReader(prefix), rest),
+		Closer: resp.Body,
+	}
+	return prefix
 }
 
 // GitHubAPIBucket returns the GitHub rate-limit bucket a request spends,
