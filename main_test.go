@@ -50,6 +50,26 @@ var _ = Describe("Main", func() {
 			"the terminal-claims consumer must be a run.Func passed to service.Run")
 	})
 
+	It("accumulates the previous github api counters before the run-once push", func() {
+		data, err := os.ReadFile("main.go")
+		Expect(err).NotTo(HaveOccurred())
+		source := string(data)
+
+		start := strings.Index(source, "func (a *application) pushMetrics")
+		Expect(start).To(BeNumerically(">=", 0), "pushMetrics not found in main.go")
+		rest := source[start:]
+		end := strings.Index(rest, "\n}")
+		Expect(end).To(BeNumerically(">=", 0), "pushMetrics is not terminated")
+		block := rest[:end]
+
+		accumulate := strings.Index(block, "AccumulatePreviousGitHubAPICounters")
+		pushCall := strings.Index(block, "PushContext")
+		Expect(accumulate).To(BeNumerically(">=", 0),
+			"pushMetrics must read back the previous counters before pushing")
+		Expect(pushCall).To(BeNumerically(">", accumulate),
+			"the previous counters must be added before the push")
+	})
+
 	It("does not declare the removed scaffold flags", func() {
 		data, err := os.ReadFile("main.go")
 		Expect(err).NotTo(HaveOccurred())

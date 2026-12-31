@@ -68,7 +68,8 @@ type application struct {
 	BuildGitCommit  string            `required:"false" arg:"build-git-commit"  env:"BUILD_GIT_COMMIT"  usage:"Build Git commit hash"     default:"none"`
 	BuildDate       *libtime.DateTime `required:"false" arg:"build-date"        env:"BUILD_DATE"        usage:"Build timestamp (RFC3339)"`
 
-	TriggerHandler http.Handler
+	TriggerHandler   http.Handler
+	githubAPIMetrics pkg.GitHubAPIMetrics
 }
 
 func (a *application) Run(ctx context.Context, sentryClient libsentry.Client) error {
@@ -122,6 +123,7 @@ func (a *application) Run(ctx context.Context, sentryClient libsentry.Client) er
 	)
 	db := pkg.NewMemDB()
 	terminalClaims := pkg.NewTerminalClaims(db)
+	a.githubAPIMetrics = pkg.NewGitHubAPIMetrics(nil, strconv.FormatInt(a.AppID, 10), a.Cluster)
 	w := factory.CreateWatcher(
 		httpClient,
 		factory.CreateGoDevHTTPClient(),
@@ -137,11 +139,10 @@ func (a *application) Run(ctx context.Context, sentryClient libsentry.Client) er
 		currentDateTime,
 		terminalClaims,
 		a.APIBaseURL,
-		pkg.NewGitHubAPIMetrics(nil, strconv.FormatInt(a.AppID, 10), a.Cluster),
+		a.githubAPIMetrics,
 	)
 	gate := pkg.NewCycleGate()
 	a.TriggerHandler = factory.CreateTriggerHandler(ctx, w, gate, currentDateTime)
-
 	glog.V(2).Infof(
 		"github-update-go-watcher starting stage=%s owner=%s interval=%s cursor=%s listen=%s",
 		a.Stage, a.Owner, a.PollInterval, a.CursorPath, a.Listen,
@@ -256,7 +257,18 @@ func (a *application) runOnce(
 // run-once run. The run-once path never starts the HTTP server, so /metrics
 // is never served there; the push is the only export path. A failed push is
 // logged and does not change the run's exit status.
+//
+// The pushgateway replaces the group's series on every push, so the previous
+// group's counter values are read back and added to this run's counters first:
+// the pushed value is then cumulative across runs and increase() counts each
+// run instead of reading a flat series. A failed read-back is logged and the
+// run still pushes its own values.
 func (a *application) pushMetrics(ctx context.Context) {
+	if err := pkg.AccumulatePreviousGitHubAPICounters(
+		ctx, nil, a.PushgatewayURL, serviceName, a.githubAPIMetrics,
+	); err != nil {
+		glog.Warningf("accumulate previous github api counters failed: %v", err)
+	}
 	pusher := push.New(a.PushgatewayURL, serviceName).
 		Gatherer(prometheus.DefaultGatherer)
 	if err := pusher.PushContext(ctx); err != nil {
