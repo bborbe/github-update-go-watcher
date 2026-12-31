@@ -66,6 +66,13 @@ type GitHubAPIMetrics interface {
 	IncGitHubAPICall(bucket string, outcome string)
 	// IncGitHubAPIRateLimited counts one rate-limited response. class: "unclassified".
 	IncGitHubAPIRateLimited(bucket string, class string)
+	// AddGitHubAPICalls adds delta to the call counter for bucket/outcome. A
+	// run-once process uses it to carry the value a previous run already
+	// pushed, so the pushed series stays cumulative across runs.
+	AddGitHubAPICalls(bucket string, outcome string, delta float64)
+	// AddGitHubAPIRateLimited adds delta to the rate-limited counter for
+	// bucket/class.
+	AddGitHubAPIRateLimited(bucket string, class string, delta float64)
 }
 
 // NewGitHubAPIMetrics registers the two shared github_api_* counters on
@@ -133,4 +140,16 @@ func (m *githubAPIMetrics) IncGitHubAPIRateLimited(bucket string, class string) 
 	m.rateLimited.WithLabelValues(
 		githubAPIServiceName, m.credential, bucket, class, m.cluster,
 	).Inc()
+}
+
+func (m *githubAPIMetrics) AddGitHubAPICalls(bucket string, outcome string, delta float64) {
+	m.calls.WithLabelValues(
+		githubAPIServiceName, m.credential, bucket, outcome, m.cluster,
+	).Add(delta)
+}
+
+func (m *githubAPIMetrics) AddGitHubAPIRateLimited(bucket string, class string, delta float64) {
+	m.rateLimited.WithLabelValues(
+		githubAPIServiceName, m.credential, bucket, class, m.cluster,
+	).Add(delta)
 }
