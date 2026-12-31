@@ -7,6 +7,7 @@ package pkg_test
 import (
 	"context"
 	stderrors "errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 
@@ -68,19 +69,19 @@ func callsValue(
 	return value
 }
 
-// rateLimitedValue reads github_api_rate_limited_total for one bucket.
+// rateLimitedValue reads github_api_rate_limited_total for one bucket and class.
 func rateLimitedValue(
 	reg *prometheus.Registry,
-	credential, bucket string,
+	credential, bucket, class string,
 ) float64 {
 	value, ok := seriesValue(reg, "github_api_rate_limited_total", map[string]string{
 		"service":    "github-update-go-watcher",
 		"credential": credential,
 		"bucket":     bucket,
-		"class":      "unclassified",
+		"class":      class,
 		"cluster":    "test-cluster",
 	})
-	Expect(ok).To(BeTrue(), "rate_limited series %s missing", bucket)
+	Expect(ok).To(BeTrue(), "rate_limited series %s/%s missing", bucket, class)
 	return value
 }
 
@@ -124,16 +125,18 @@ var _ = Describe("GitHub API metrics", func() {
 		Expect(pkg.GitHubAPIBucket(nil)).To(Equal("core"))
 	})
 
-	It("pre-initialises 6 call series and 3 rate-limited series to zero", func() {
+	It("pre-initialises 6 call series and 9 rate-limited series to zero", func() {
 		reg := prometheus.NewRegistry()
 		pkg.NewGitHubAPIMetrics(reg, "test-preinit", "test-cluster")
 
 		Expect(testutil.CollectAndCount(reg, "github_api_calls_total")).To(Equal(6))
-		Expect(testutil.CollectAndCount(reg, "github_api_rate_limited_total")).To(Equal(3))
+		Expect(testutil.CollectAndCount(reg, "github_api_rate_limited_total")).To(Equal(9))
 		for _, bucket := range []string{"core", "search", "graphql"} {
 			Expect(callsValue(reg, "test-preinit", bucket, "success")).To(Equal(0.0))
 			Expect(callsValue(reg, "test-preinit", bucket, "error")).To(Equal(0.0))
-			Expect(rateLimitedValue(reg, "test-preinit", bucket)).To(Equal(0.0))
+			for _, class := range []string{"primary", "secondary", "unclassified"} {
+				Expect(rateLimitedValue(reg, "test-preinit", bucket, class)).To(Equal(0.0))
+			}
 		}
 	})
 
@@ -179,7 +182,7 @@ var _ = Describe("GitHub API metrics", func() {
 	DescribeTable(
 		"records status and rate-limit signals",
 		func(status int, header map[string]string, path, bucket, credential string,
-			wantCallsSuccess, wantCallsError, wantRateLimited float64) {
+			wantCallsSuccess, wantCallsError float64, wantClass string) {
 			srv := httptest.NewServer(
 				http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 					for key, value := range header {
@@ -202,7 +205,13 @@ var _ = Describe("GitHub API metrics", func() {
 
 			Expect(callsValue(reg, credential, bucket, "success")).To(Equal(wantCallsSuccess))
 			Expect(callsValue(reg, credential, bucket, "error")).To(Equal(wantCallsError))
-			Expect(rateLimitedValue(reg, credential, bucket)).To(Equal(wantRateLimited))
+			for _, class := range []string{"primary", "secondary", "unclassified"} {
+				want := float64(0)
+				if class == wantClass {
+					want = 1
+				}
+				Expect(rateLimitedValue(reg, credential, bucket, class)).To(Equal(want))
+			}
 		},
 		Entry(
 			"429 on core path",
@@ -213,7 +222,7 @@ var _ = Describe("GitHub API metrics", func() {
 			"test-429",
 			0.0,
 			1.0,
-			1.0,
+			"unclassified",
 		),
 		Entry(
 			"403 with exhausted quota on core path",
@@ -226,7 +235,7 @@ var _ = Describe("GitHub API metrics", func() {
 			"test-403-rem",
 			0.0,
 			1.0,
-			1.0,
+			"primary",
 		),
 		Entry(
 			"403 with retry-after on search path",
@@ -239,7 +248,7 @@ var _ = Describe("GitHub API metrics", func() {
 			"test-403-ra",
 			0.0,
 			1.0,
-			1.0,
+			"secondary",
 		),
 		Entry(
 			"403 with remaining quota is not rate limited",
@@ -252,7 +261,7 @@ var _ = Describe("GitHub API metrics", func() {
 			"test-403-ok",
 			0.0,
 			1.0,
-			0.0,
+			"",
 		),
 		Entry(
 			"404 is an error, not rate limited",
@@ -263,7 +272,7 @@ var _ = Describe("GitHub API metrics", func() {
 			"test-404",
 			0.0,
 			1.0,
-			0.0,
+			"",
 		),
 		Entry(
 			"200 is success",
@@ -274,7 +283,7 @@ var _ = Describe("GitHub API metrics", func() {
 			"test-200",
 			1.0,
 			0.0,
-			0.0,
+			"",
 		),
 	)
 
@@ -289,7 +298,33 @@ var _ = Describe("GitHub API metrics", func() {
 
 		Expect(callsValue(reg, "test-err", "search", "error")).To(Equal(1.0))
 		Expect(callsValue(reg, "test-err", "search", "success")).To(Equal(0.0))
-		Expect(rateLimitedValue(reg, "test-err", "search")).To(Equal(0.0))
+		Expect(rateLimitedValue(reg, "test-err", "search", "unclassified")).To(Equal(0.0))
+	})
+
+	It("leaves the response body readable for the caller after classifying", func() {
+		const body = `{"message":"API rate limit exceeded"}`
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(body))
+		}))
+		DeferCleanup(srv.Close)
+
+		reg := prometheus.NewRegistry()
+		apiMetrics := pkg.NewGitHubAPIMetrics(reg, "test-body-readable", "test-cluster")
+		httpClient := srv.Client()
+		pkg.NewGitHubClient(httpClient, srv.URL+"/", apiMetrics)
+
+		resp, err := getNoRetry(httpClient, srv.URL+"/repos/o/r/pulls")
+		Expect(err).NotTo(HaveOccurred())
+		read, readErr := io.ReadAll(resp.Body)
+		Expect(readErr).NotTo(HaveOccurred())
+		Expect(string(read)).To(Equal(body))
+		Expect(resp.Body.Close()).To(Succeed())
+
+		Expect(
+			rateLimitedValue(reg, "test-body-readable", "core", "primary"),
+		).To(Equal(1.0))
 	})
 
 	It("counts a core request through the production client constructor", func() {
